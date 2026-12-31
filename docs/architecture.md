@@ -80,4 +80,4 @@ dependencies:                 # Optional: list of other module names
 3. **Dependency Resolution**: During `savile add`, the system must warn if dependencies listed in the metadata are missing from the local vault.
 
 ---
-*Signed, Winston (System Architect)*
+*Signed, System Architect*

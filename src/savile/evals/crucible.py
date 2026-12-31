@@ -2,9 +2,18 @@ from pathlib import Path
 
 import yaml
 
+from savile.core.identity import audit_vault_identities
+
 
 def run_evaluations(vault_path: Path) -> bool:
-    """Run all evaluation matrices found in the vault."""
+    """Run identity audits and all evaluation matrices found in the vault."""
+    violations = audit_vault_identities(vault_path)
+    if violations:
+        print(f"error: Found {len(violations)} human-identity violation(s):")
+        for v in violations:
+            print(f"  {v.path}:{v.line} [{v.rule}] {v.snippet}")
+        return False
+
     evals_path = vault_path / "evals"
     if not evals_path.exists():
         print("error: No /evals directory found.")

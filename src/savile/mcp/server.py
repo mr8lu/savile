@@ -19,6 +19,16 @@ from mcp.types import (
     Tool,
 )
 
+from savile.core.daemon import get_daemon_status, run_daemon_cycle
+from savile.core.harness import (
+    bump_item_version,
+    capture_from_harnesses,
+    deploy_to_harnesses,
+    get_harness_status,
+    list_plugins_status,
+)
+from savile.core.identity import audit_vault_identities
+
 
 def get_state_file(vault_path: Path) -> Path:
     state_file = vault_path / ".savile_board.json"
@@ -235,15 +245,123 @@ async def list_tools_handler(vault_path: Path) -> list[Tool]:
         ]
     )
 
+    # --- Harness Lifecycle & Background Sync Tools ---
+    tools.extend(
+        [
+            Tool(
+                name="harness_status",
+                description="Inspect skill, subagent, command, and plugin drift and versions across all configured agent harnesses (OpenCode, ~/.agents, Claude, Gemini).",
+                inputSchema={"type": "object", "properties": {}},
+            ),
+            Tool(
+                name="harness_capture",
+                description="Capture new or updated skills, subagents, and commands from live local harnesses into the SAVILE vault with version bumping and human-identity validation.",
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "items": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Optional list of specific skill/agent/command names to capture.",
+                        },
+                        "dry_run": {
+                            "type": "boolean",
+                            "description": "Preview changes without modifying the vault.",
+                        },
+                    },
+                },
+            ),
+            Tool(
+                name="harness_deploy",
+                description="Deploy vault skills, subagents, and commands to their target live harness directories.",
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "items": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Optional list of specific items to deploy.",
+                        },
+                        "symlink": {
+                            "type": "boolean",
+                            "description": "Symlink instead of copying files into target harnesses.",
+                        },
+                        "dry_run": {
+                            "type": "boolean",
+                            "description": "Preview deployment without writing files.",
+                        },
+                    },
+                },
+            ),
+            Tool(
+                name="harness_bump_version",
+                description="Bump the semantic version (patch, minor, or major) of a managed skill, agent, or command.",
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "name": {
+                            "type": "string",
+                            "description": "Managed item key (e.g., 'architect' or 'opencode/comment-sicko').",
+                        },
+                        "part": {
+                            "type": "string",
+                            "description": "One of 'patch', 'minor', or 'major'. Defaults to 'patch'.",
+                        },
+                    },
+                    "required": ["name"],
+                },
+            ),
+            Tool(
+                name="harness_list_plugins",
+                description="List declared OpenCode plugins, system binaries, Gemini extensions, git-backed skill repos, and upstream skill packs with live install status.",
+                inputSchema={"type": "object", "properties": {}},
+            ),
+            Tool(
+                name="harness_sync_git",
+                description="Run a full capture -> identity audit -> git pull --rebase -> deploy -> commit & push lifecycle cycle.",
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "auto_capture": {
+                            "type": "boolean",
+                            "description": "Capture live local changes before syncing (default true).",
+                        },
+                        "auto_push": {
+                            "type": "boolean",
+                            "description": "Commit and push vault changes to GitHub remote (default true).",
+                        },
+                    },
+                },
+            ),
+            Tool(
+                name="audit_identities",
+                description="Audit all personas, frameworks, skills, agents, and commands in the vault to enforce zero human identity names.",
+                inputSchema={"type": "object", "properties": {}},
+            ),
+            Tool(
+                name="daemon_status",
+                description="Inspect the macOS background sync LaunchAgent status and last sync heartbeat.",
+                inputSchema={"type": "object", "properties": {}},
+            ),
+        ]
+    )
+
     return tools
 
 
 async def call_tool_handler(
     vault_path: Path, name: str, arguments: dict
 ) -> list[TextContent]:
+    _ZERO_ARG_TOOLS = {
+        "list_logic_modules",
+        "board_get_tasks",
+        "harness_status",
+        "harness_list_plugins",
+        "audit_identities",
+        "daemon_status",
+    }
     if arguments is None or not isinstance(arguments, dict):
-        # Only list_logic_modules can potentially accept no arguments safely, but MCP schema expects an object
-        if name != "list_logic_modules" or arguments is not None:
+        if name not in _ZERO_ARG_TOOLS or arguments is not None:
             return [
                 TextContent(
                     type="text", text="Error: arguments must be a valid dictionary."
@@ -464,6 +582,61 @@ async def call_tool_handler(
 
         write_state(vault_path, state)
         return [TextContent(type="text", text=f"Task {task_id} updated to {status}.")]
+
+    # --- Harness Lifecycle & Background Sync Handlers ---
+    elif name == "harness_status":
+        status = get_harness_status(vault_path)
+        return [TextContent(type="text", text=json.dumps(status, indent=2))]
+
+    elif name == "harness_capture":
+        items = arguments.get("items")
+        if items is not None and not isinstance(items, list):
+            return [TextContent(type="text", text="Error: 'items' must be a list of strings.")]
+        dry_run = bool(arguments.get("dry_run", False))
+        res = capture_from_harnesses(vault_path, items=items, dry_run=dry_run)
+        return [TextContent(type="text", text=json.dumps(res, indent=2))]
+
+    elif name == "harness_deploy":
+        items = arguments.get("items")
+        if items is not None and not isinstance(items, list):
+            return [TextContent(type="text", text="Error: 'items' must be a list of strings.")]
+        symlink = bool(arguments.get("symlink", False))
+        dry_run = bool(arguments.get("dry_run", False))
+        res = deploy_to_harnesses(vault_path, items=items, symlink=symlink, dry_run=dry_run)
+        return [TextContent(type="text", text=json.dumps(res, indent=2))]
+
+    elif name == "harness_bump_version":
+        item_name = arguments.get("name", "")
+        part = arguments.get("part", "patch")
+        if not item_name or not isinstance(item_name, str):
+            return [TextContent(type="text", text="Error: 'name' must be a non-empty string.")]
+        try:
+            res = bump_item_version(vault_path, item_name, part=str(part))
+            return [TextContent(type="text", text=json.dumps(res, indent=2))]
+        except ValueError as e:
+            return [TextContent(type="text", text=f"Error: {e}")]
+
+    elif name == "harness_list_plugins":
+        res = list_plugins_status(vault_path)
+        return [TextContent(type="text", text=json.dumps(res, indent=2))]
+
+    elif name == "harness_sync_git":
+        auto_capture = bool(arguments.get("auto_capture", True))
+        auto_push = bool(arguments.get("auto_push", True))
+        res = run_daemon_cycle(vault_path, auto_capture=auto_capture, auto_push=auto_push)
+        return [TextContent(type="text", text=json.dumps(res, indent=2))]
+
+    elif name == "audit_identities":
+        violations = audit_vault_identities(vault_path)
+        payload = {
+            "clean": len(violations) == 0,
+            "violation_count": len(violations),
+            "violations": [v.to_dict() for v in violations],
+        }
+        return [TextContent(type="text", text=json.dumps(payload, indent=2))]
+
+    elif name == "daemon_status":
+        return [TextContent(type="text", text=json.dumps(get_daemon_status(), indent=2))]
 
     raise ValueError(f"Unknown tool: {name}")
 

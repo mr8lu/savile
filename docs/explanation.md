@@ -68,7 +68,7 @@ dependencies:
 ---
 
 # Architect Persona
-You are Winston, a senior systems architect...
+You are the System Architect, a senior systems architect...
 ```
 
 ### B. The State Manager (`GitPython`)

@@ -71,9 +71,31 @@ uv run savile update ux-designer
 uv run savile export
 ```
 
-**`serve`**: Boot the local MCP server to dynamically stream your logic vault into IDEs like Cursor, Windsurf, or Claude Desktop.
+**`serve`**: Boot the local MCP server to dynamically stream your logic vault into IDEs like OpenCode, Cursor, Windsurf, or Claude Desktop.
 ```bash
 uv run savile serve
+```
+
+**`audit`**: Scan all personas, frameworks, skills, agents, and commands to enforce zero human identity names.
+```bash
+uv run savile audit
+```
+
+**`harness`**: Manage multi-harness skills, subagents, commands, versions, and plugins across OpenCode (`~/.config/opencode`), `~/.agents`, Claude (`~/.claude`), and Gemini (`~/.gemini`).
+```bash
+uv run savile harness status
+uv run savile harness capture
+uv run savile harness deploy
+uv run savile harness bump <name> --part patch
+# One-command new-machine bootstrap:
+uv run savile harness hydrate --with-upstream
+```
+
+**`daemon`**: Install and manage the macOS LaunchAgent (`dev.savile.sync`) to automatically capture, audit, pull, deploy, and push your vault in the background.
+```bash
+uv run savile daemon install --vault /path/to/your-vault --interval 900
+uv run savile daemon status
+uv run savile daemon run-once
 ```
 
 ---

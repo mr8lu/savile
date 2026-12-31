@@ -44,7 +44,7 @@ graph TD
 ### 3.1 The Registry Core (The Brain)
 The vault uses a standardized directory structure. Every module is a Markdown file enhanced with **YAML Frontmatter Metadata**.
 *   **Location**: `/personas`, `/frameworks`, `/evals`.
-*   **Standards**: Winston's Metadata Schema (v1.0.0) ensures every module declares its name, version, and dependencies.
+*   **Standards**: SAVILE Metadata Schema (v1.0.0) ensures every module declares its name, version, and dependencies.
 
 ### 3.2 The State Manager (The Heart)
 Powered by `GitPython`, this component handles bidirectional synchronization.
@@ -71,7 +71,7 @@ As of April 1, 2026, SAVILE has successfully achieved its v1.0.0 Stable Protocol
 - [x] E2E CLI test suite and robust exception handling.
 - [x] Warp AI SSE support.
 - [x] **Stable Protocol (`savile add`)**: Pulling remote logic modules into local vaults.
-- [x] **Metadata Schema**: Winston's v1.0.0 YAML frontmatter validation.
+- [x] **Metadata Schema**: SAVILE v1.0.0 YAML frontmatter validation.
 - [x] **Documentation Hub**: MkDocs Material site with automated GitHub Pages deployment.
 
 ## 5. Next Horizon: v1.1.0 The Ecosystem

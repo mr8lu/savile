@@ -33,30 +33,16 @@ def scaffold_local_vault(vault_path: Path):
     (vault_path / "evals" / ".gitkeep").touch()
 
 
+from savile.core.identity import validate_functional_name
+
+
 def create_persona(vault_path: Path, name: str, description: str) -> tuple[Path, Path]:
     """
     Creates a new persona/function using strict de-anthropomorphized naming conventions.
     Returns a tuple of (persona_file_path, framework_file_path).
     Raises ValueError if validation fails.
     """
-    name = name.lower().strip()
-
-    # Enforce naming conventions
-    prohibited_names = [
-        "david",
-        "john",
-        "quinn",
-        "alice",
-        "bob",
-        "paige",
-        "sally",
-        "pete",
-        "winston",
-    ]
-    if name in prohibited_names or not re.match(r"^[a-z0-9-]+$", name):
-        raise ValueError(
-            f"Invalid agent name '{name}'. Agent names MUST be functional (e.g., 'ux-designer', 'qa'). Human-like names are prohibited by workspace rules."
-        )
+    name = validate_functional_name(name)
 
     personas_dir = vault_path / "personas"
     frameworks_dir = vault_path / "frameworks"
@@ -181,24 +167,7 @@ def import_from_system(
         metadata = {}
 
     import_name = alias or metadata.get("name") or name
-    import_name = str(import_name).lower().strip()
-
-    # Validate de-anthropomorphized naming
-    prohibited_names = [
-        "david",
-        "john",
-        "quinn",
-        "alice",
-        "bob",
-        "paige",
-        "sally",
-        "pete",
-        "winston",
-    ]
-    if import_name in prohibited_names or not re.match(r"^[a-z0-9-]+$", import_name):
-        raise ValueError(
-            f"Invalid target name '{import_name}'. Names must be functional and de-anthropomorphized."
-        )
+    import_name = validate_functional_name(str(import_name))
 
     # Strip existing frontmatter from the main content for splitting
     main_content = content

@@ -22,7 +22,7 @@ def extract_frontmatter(content: str):
 
 
 def validate_module(file_path: Path):
-    """Validates that a module follows the Winston Metadata Schema v1.0.0."""
+    """Validates that a module follows the SAVILE Metadata Schema v1.0.0."""
     if file_path.suffix != ".md":
         return False, "Module must be a Markdown file (.md)"
 

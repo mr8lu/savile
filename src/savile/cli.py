@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 from pathlib import Path
@@ -5,6 +6,9 @@ from pathlib import Path
 import anyio
 import typer
 
+from savile.core import daemon as daemon_core
+from savile.core import harness as harness_core
+from savile.core import identity as identity_core
 from savile.core import protocol, registry
 from savile.mcp import server as mcp_server
 from savile.sync import manager
@@ -13,6 +17,14 @@ app = typer.Typer(
     help="SAVILE: Single Source of Truth Engine for Agent Prompts & Skills",
     no_args_is_help=False,
 )
+harness_app = typer.Typer(
+    help="Manage skills, subagents, commands, and plugins across agent harnesses."
+)
+daemon_app = typer.Typer(
+    help="Manage the background macOS LaunchAgent daemon for automatic vault sync."
+)
+app.add_typer(harness_app, name="harness")
+app.add_typer(daemon_app, name="daemon")
 
 
 def print_error(message: str, help_text: str | None = None):
@@ -333,6 +345,236 @@ def sync():
         typer.echo("Sync complete.")
     except (OSError, RuntimeError, ValueError) as e:
         print_error(str(e))
+
+
+@app.command()
+def audit(
+    vault: Path | None = typer.Option(
+        None, "--vault", "-v", help="Path to the logic vault"
+    ),
+    json_output: bool = typer.Option(
+        False, "--json", help="Emit machine-readable JSON output"
+    ),
+):
+    """Audit all personas, frameworks, skills, agents, and commands for human identity violations."""
+    vault_path = vault.resolve() if vault else Path(os.getcwd())
+    violations = identity_core.audit_vault_identities(vault_path)
+    if json_output:
+        typer.echo(
+            json.dumps(
+                {
+                    "clean": len(violations) == 0,
+                    "violation_count": len(violations),
+                    "violations": [v.to_dict() for v in violations],
+                },
+                indent=2,
+            )
+        )
+    elif not violations:
+        typer.echo("identity-audit: PASS (0 human-identity violations found)")
+    else:
+        print_error(f"Found {len(violations)} human-identity violation(s):")
+        for v in violations:
+            typer.echo(f"  {v.path}:{v.line} [{v.rule}] {v.snippet}")
+
+    if violations:
+        raise typer.Exit(code=1)
+
+
+@harness_app.command("status")
+def harness_status_cmd(
+    vault: Path | None = typer.Option(None, "--vault", "-v", help="Path to the logic vault"),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON output"),
+):
+    """Show drift, versions, and plugin status across all configured harnesses."""
+    vault_path = vault.resolve() if vault else Path(os.getcwd())
+    status = harness_core.get_harness_status(vault_path)
+    if json_output:
+        typer.echo(json.dumps(status, indent=2))
+        return
+
+    typer.echo(f"vault: {status['vault']}")
+    typer.echo(f"skills: {len(status['skills'])} tracked | {len(status['untracked_local_skills'])} untracked local | {status['upstream_locked_count']} upstream locked")
+    for name, info in sorted(status["skills"].items()):
+        targets_str = ", ".join(f"{k}={v}" for k, v in sorted(info["targets"].items()))
+        typer.echo(f"  {name} v{info['version']} [{info['vault_sha256']}] ({targets_str})")
+
+    if status["untracked_local_skills"]:
+        typer.echo("\nuntracked local skills:")
+        for name, harnesses in sorted(status["untracked_local_skills"].items()):
+            typer.echo(f"  {name} ({', '.join(harnesses)})")
+
+    if status["agents"]:
+        typer.echo(f"\nagents: {len(status['agents'])}")
+        for key, info in sorted(status["agents"].items()):
+            typer.echo(f"  {key} v{info['version']} [{info['status']}]")
+
+    if status["commands"]:
+        typer.echo(f"\ncommands: {len(status['commands'])}")
+        for key, info in sorted(status["commands"].items()):
+            typer.echo(f"  {key} v{info['version']} [{info['status']}]")
+
+
+@harness_app.command("capture")
+def harness_capture_cmd(
+    vault: Path | None = typer.Option(None, "--vault", "-v", help="Path to the logic vault"),
+    item: list[str] | None = typer.Option(None, "--item", "-i", help="Specific item name(s) to capture"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview capture without writing"),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON output"),
+):
+    """Capture new or updated skills, subagents, and commands from live harnesses into the vault."""
+    vault_path = vault.resolve() if vault else Path(os.getcwd())
+    res = harness_core.capture_from_harnesses(vault_path, items=item, dry_run=dry_run)
+    if json_output:
+        typer.echo(json.dumps(res, indent=2))
+    else:
+        typer.echo(
+            f"captured: {len(res['captured'])} | unchanged: {res['skipped_count']} | rejected: {len(res['rejected'])}"
+        )
+        for c in res["captured"]:
+            typer.echo(f"  + [{c['type']}] {c['name']} v{c['version']} ({c['action']})")
+        for r in res["rejected"]:
+            print_error(f"Rejected [{r['type']}] {r['name']}: {r['reason']}")
+    if res["rejected"]:
+        raise typer.Exit(code=1)
+
+
+@harness_app.command("deploy")
+def harness_deploy_cmd(
+    vault: Path | None = typer.Option(None, "--vault", "-v", help="Path to the logic vault"),
+    item: list[str] | None = typer.Option(None, "--item", "-i", help="Specific item name(s) to deploy"),
+    symlink: bool = typer.Option(False, "--symlink", help="Symlink into live harnesses instead of copying"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview deployment without writing"),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON output"),
+):
+    """Deploy vault skills, subagents, and commands into live harness directories."""
+    vault_path = vault.resolve() if vault else Path(os.getcwd())
+    res = harness_core.deploy_to_harnesses(
+        vault_path, items=item, symlink=symlink, dry_run=dry_run
+    )
+    if json_output:
+        typer.echo(json.dumps(res, indent=2))
+        return
+    typer.echo(f"deployed: {len(res['deployed'])} | unchanged: {res['unchanged_count']}")
+    for d in res["deployed"]:
+        typer.echo(f"  -> [{d['type']}] {d['name']} -> {d['target']} ({d['mode']})")
+
+
+@harness_app.command("hydrate")
+def harness_hydrate_cmd(
+    vault: Path | None = typer.Option(None, "--vault", "-v", help="Path to the logic vault"),
+    with_upstream: bool = typer.Option(
+        False, "--with-upstream", help="Also install upstream skill packs via npx skills add"
+    ),
+    symlink: bool = typer.Option(False, "--symlink", help="Symlink vault items instead of copying"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview actions without mutating"),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON output"),
+):
+    """Bootstrap a new or migrated machine from the SAVILE vault (deploy + git skills + plugins)."""
+    vault_path = vault.resolve() if vault else Path(os.getcwd())
+    res = harness_core.hydrate_workspace(
+        vault_path, with_upstream=with_upstream, symlink=symlink, dry_run=dry_run
+    )
+    if json_output:
+        typer.echo(json.dumps(res, indent=2))
+        return
+    typer.echo(
+        f"hydrated: deployed={len(res['deploy']['deployed'])}, "
+        f"unchanged={res['deploy']['unchanged_count']}, "
+        f"git_skills={len(res['git_skills'])}, "
+        f"opencode_plugins_added={len(res['opencode_plugins_added'])}, "
+        f"upstream_packs={len(res['upstream_skill_packs'])}"
+    )
+
+
+@harness_app.command("bump")
+def harness_bump_cmd(
+    name: str = typer.Argument(..., help="Managed item key (e.g. 'architect' or 'opencode/comment-sicko')"),
+    part: str = typer.Option("patch", "--part", "-p", help="patch | minor | major"),
+    vault: Path | None = typer.Option(None, "--vault", "-v", help="Path to the logic vault"),
+):
+    """Bump semantic version of a tracked skill, agent, or command."""
+    vault_path = vault.resolve() if vault else Path(os.getcwd())
+    try:
+        res = harness_core.bump_item_version(vault_path, name, part=part)
+        typer.echo(f"{res['section']}/{res['name']}: {res['old_version']} -> {res['new_version']}")
+    except ValueError as e:
+        print_error(str(e))
+        raise typer.Exit(code=1)
+
+
+@daemon_app.command("install")
+def daemon_install_cmd(
+    vault: Path | None = typer.Option(None, "--vault", "-v", help="Path to the logic vault"),
+    interval: int = typer.Option(900, "--interval", help="Sync interval in seconds (default 900)"),
+    no_capture: bool = typer.Option(False, "--no-capture", help="Disable auto-capture of local edits"),
+    no_push: bool = typer.Option(False, "--no-push", help="Disable automatic git commit/push"),
+    no_load: bool = typer.Option(False, "--no-load", help="Write plist without calling launchctl bootstrap"),
+):
+    """Install and start the background macOS LaunchAgent for automatic vault sync."""
+    vault_path = vault.resolve() if vault else Path(os.getcwd())
+    try:
+        plist_path = daemon_core.install_launch_agent(
+            vault_path=vault_path,
+            interval_seconds=interval,
+            auto_capture=not no_capture,
+            auto_push=not no_push,
+            load=not no_load,
+        )
+        typer.echo(f"LaunchAgent installed: {plist_path}")
+    except (OSError, RuntimeError) as e:
+        print_error(str(e))
+        raise typer.Exit(code=1)
+
+
+@daemon_app.command("uninstall")
+def daemon_uninstall_cmd():
+    """Stop and remove the background macOS LaunchAgent."""
+    removed = daemon_core.uninstall_launch_agent()
+    if removed:
+        typer.echo("LaunchAgent uninstalled.")
+    else:
+        typer.echo("LaunchAgent was not installed.")
+
+
+@daemon_app.command("status")
+def daemon_status_cmd(
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON output"),
+):
+    """Inspect background LaunchAgent health and last sync heartbeat."""
+    status = daemon_core.get_daemon_status()
+    if json_output:
+        typer.echo(json.dumps(status, indent=2))
+        return
+    typer.echo(f"label: {status['label']}")
+    typer.echo(f"installed: {status['installed']} | loaded: {status['loaded']}")
+    typer.echo(f"plist: {status['plist_path']}")
+    typer.echo(f"log: {status['log_path']}")
+    if status["last_run"]:
+        lr = status["last_run"]
+        typer.echo(f"last_run: {lr.get('timestamp')} status={lr.get('status')} git={lr.get('git')}")
+
+
+@daemon_app.command("run-once")
+def daemon_run_once_cmd(
+    vault: Path | None = typer.Option(None, "--vault", "-v", help="Path to the logic vault"),
+    no_capture: bool = typer.Option(False, "--no-capture", help="Skip capturing local edits"),
+    no_push: bool = typer.Option(False, "--no-push", help="Skip committing/pushing changes"),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON output"),
+):
+    """Run one background sync cycle immediately (capture -> audit -> pull -> deploy -> push)."""
+    vault_path = vault.resolve() if vault else Path(os.getcwd())
+    res = daemon_core.run_daemon_cycle(
+        vault_path=vault_path,
+        auto_capture=not no_capture,
+        auto_push=not no_push,
+    )
+    if json_output:
+        typer.echo(json.dumps(res, indent=2))
+    else:
+        typer.echo(f"daemon-cycle: status={res['status']} git={res['git']}")
+    if res["status"] != "ok":
+        raise typer.Exit(code=1)
 
 
 def show_home_view():
