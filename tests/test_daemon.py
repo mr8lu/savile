@@ -27,7 +27,7 @@ def test_build_and_install_plist(tmp_path, monkeypatch):
     assert data["RunAtLoad"] is True
     assert "run-once" in data["ProgramArguments"]
 
-    assert daemon.uninstall_launch_agent() is True
+    assert daemon.uninstall_launch_agent(unload=False) is True
     assert not plist_file.exists()
 
 

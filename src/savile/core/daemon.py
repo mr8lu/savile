@@ -119,10 +119,10 @@ def install_launch_agent(
     return plist_path
 
 
-def uninstall_launch_agent() -> bool:
+def uninstall_launch_agent(unload: bool = True) -> bool:
     """Unload and delete the macOS LaunchAgent plist if installed."""
     plist_path = get_plist_path()
-    if sys.platform == "darwin" and plist_path.exists():
+    if unload and sys.platform == "darwin" and plist_path.exists():
         uid = os.getuid()
         subprocess.run(
             ["launchctl", "bootout", f"gui/{uid}", str(plist_path)],
