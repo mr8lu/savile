@@ -83,6 +83,8 @@ if [[ -n "$1" && ! "$1" == -* ]]; then
   shift # Remove the path from args so we can pass the rest of the flags
 fi
 
-# Execute the MCP server directly using uv run.
-# uv automatically manages the .venv detection and environment activation.
-exec uv run savile serve --vault "$VAULT_PATH" "$@"
+# Execute the MCP server directly from the project venv (or uv fallback) regardless of CWD
+if [[ -x "$PROJECT_ROOT/.venv/bin/savile" ]]; then
+  exec "$PROJECT_ROOT/.venv/bin/savile" serve --vault "$VAULT_PATH" "$@"
+fi
+exec uv run --directory "$PROJECT_ROOT" savile serve --vault "$VAULT_PATH" "$@"
