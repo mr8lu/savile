@@ -223,7 +223,7 @@ def run_daemon_cycle(
                     result["git"]["committed"] = True
                 if has_origin and result["git"]["committed"]:
                     try:
-                        repo.remotes.origin.push()
+                        repo.remotes.origin.push(repo.active_branch.name)
                         result["git"]["pushed"] = True
                     except exc.GitCommandError as e:
                         result["git"]["error"] = f"push failed: {e!s}"

@@ -616,7 +616,7 @@ def capture_from_harnesses(
                 }
             )
 
-    if not dry_run:
+    if not dry_run and (captured or not (vault_path / HARNESS_LOCK_NAME).exists()):
         save_lockfile(vault_path, lock)
 
     return {
